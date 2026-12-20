@@ -167,7 +167,7 @@
 								<li class="user-header">
 
 									<img src="<?= base_url('assets/images/ver11-avatar.svg') ?>" class="user-image" alt="User Image">
-									<p><?= $this->session->userdata('MIS_LOGGED_NAME'); ?>
+									<p><?= html_escape($this->session->userdata('MIS_LOGGED_NAME')); ?><small><?= html_escape((string)$this->session->userdata('pipeline_company_name')) ?></small>
 									<p>
 									<h5 style="color:white;"><?= $this->session->userdata('MIS_LOGGED_NIK'); ?></h5>
 

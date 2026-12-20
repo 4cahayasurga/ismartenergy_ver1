@@ -1,7 +1,7 @@
 <?php
 defined('BASEPATH') or exit('No direct script access allowed');
 class Pipeline_access {
- public function menus(){return array('transport_assign'=>'Penugasan Transportir','transport_portal'=>'Portal Transportir','partner_revenue'=>'Dashboard Bagi Hasil','customer_team'=>'Manajemen User','customer_team_toggle'=>'Akses Manajemen User Customer','customer_kkm'=>'Konfirmasi Pengisian','customer_supervision'=>'Approval Permohonan Bunkering','flow_approval'=>'Approval Pengisian BBM','flow_settings'=>'Persyaratan Upload Pipanisasi','customer_accounts'=>'Admin Kapal / Customers','customer_dashboard'=>'Dashboard Customer','customer_order'=>'Pesan BBM Pipanisasi','customer_logo'=>'Profil & Logo Perusahaan','customer_vessels'=>'Master Kapal & Kuota','customer_documents'=>'Dokumen Legalitas','customer_users'=>'Pengajuan User','customer_history'=>'Riwayat & Invoice','operator_dashboard'=>'Dashboard Operator','operator_queue'=>'Antrean Pengisian','operator_shift'=>'Rekap per Shift','operator_company'=>'Profil Perusahaan Operator','registration_approval'=>'Approval Registrasi / User Customer','dashboard'=>'Stock Movement','areas'=>'Basic Data Area','master'=>'Basic Data Kapal / Perusahaan','rates'=>'Basic Harga Pipanisasi','pass_rates'=>'Tarif Pass Pelabuhan','bastb'=>'BASTB BBM','rdt'=>'BA / RDT BBM','port_pass'=>'Pass Pelabuhan','filling'=>'Proses Pengisian','filling_actual'=>'Catat Pengisian Aktual dan Input Totalizer Akhir','orders'=>'Pesanan Pipanisasi','delivery'=>'Input Surat Pengantar Pengiriman','spp_ocr'=>'Upload / Foto Surat Pengantar Pengiriman','bunker'=>'Permohonan Bunker','ksop'=>'Upload Surat Pengawasan KSOP','invoices'=>'Create Invoice Pipanisasi','pipeline_documents'=>'Dokumen Surat Pengantar Pengiriman','export'=>'Ekspor Excel Pipanisasi','receivables'=>'Kartu Piutang Pipanisasi','users'=>'Pengaturan User','access_management'=>'Akses Management');}
+ public function menus(){return array('transport_assign'=>'Penugasan Transportir','transport_portal'=>'Portal Transportir','partner_revenue'=>'Dashboard Bagi Hasil','customer_team'=>'Manajemen User','customer_team_toggle'=>'Akses Manajemen User Customer','customer_kkm'=>'Konfirmasi Pengisian','customer_supervision'=>'Persetujuan Surat Bunkering','flow_approval'=>'Approval Pengisian BBM','flow_settings'=>'Persyaratan Upload Pipanisasi','customer_accounts'=>'Admin Kapal / Customers','customer_dashboard'=>'Dashboard Customer','customer_order'=>'Pesan BBM Pipanisasi','customer_logo'=>'Profil & Logo Perusahaan','customer_vessels'=>'Master Kapal & Kuota','customer_documents'=>'Dokumen Legalitas','customer_users'=>'Pengajuan User','customer_history'=>'Riwayat & Invoice','operator_dashboard'=>'Dashboard Operator','operator_queue'=>'Antrean Pengisian','operator_shift'=>'Rekap per Shift','operator_company'=>'Profil Perusahaan Operator','registration_approval'=>'Approval Registrasi / User Customer','dashboard'=>'Stock Movement','areas'=>'Basic Data Area','master'=>'Basic Data Kapal / Perusahaan','rates'=>'Basic Harga Pipanisasi','pass_rates'=>'Tarif Pass Pelabuhan','bastb'=>'BASTB BBM','rdt'=>'BA / RDT BBM','port_pass'=>'Pass Pelabuhan','filling'=>'Proses Pengisian','filling_actual'=>'Catat Pengisian Aktual dan Input Totalizer Akhir','orders'=>'Pesanan Pipanisasi','delivery'=>'Input Surat Pengantar Pengiriman','spp_ocr'=>'Upload / Foto Surat Pengantar Pengiriman','bunker'=>'Permohonan Bunker','ksop'=>'Upload Surat Pengawasan KSOP','invoices'=>'Create Invoice Pipanisasi','pipeline_documents'=>'Dokumen Surat Pengantar Pengiriman','export'=>'Ekspor Excel Pipanisasi','receivables'=>'Kartu Piutang Pipanisasi','users'=>'Pengaturan User','access_management'=>'Akses Management');}
  public function groups(){return array(
   'partners'=>array('label'=>'Mitra Pipanisasi','icon'=>'fa-handshake-o','keys'=>array('transport_portal','partner_revenue')),
   'customer'=>array('label'=>'Admin Kapal / Customers','icon'=>'fa-ship','keys'=>array('customer_team','customer_kkm','customer_supervision','customer_accounts','customer_dashboard','customer_order','customer_logo','customer_vessels','customer_documents','customer_users','customer_history')),
@@ -11,6 +11,35 @@ class Pipeline_access {
   'report'=>array('label'=>'Laporan','icon'=>'fa-bar-chart','keys'=>array('export','receivables')),
   'settings'=>array('label'=>'Pengaturan','icon'=>'fa-cog','keys'=>array('customer_team_toggle','users','access_management','registration_approval','flow_settings'))
  );}
+ public function order_steps()
+ {
+    static $resolved;
+    if (isset($resolved)) return $resolved;
+    $steps = [
+    ['Permohonan bunker','Admin Kapal','customer_order','Buat surat dan lengkapi dokumen'],
+    ['Persetujuan Supervisi','Supervisi','customer_supervision','Periksa surat dan putuskan pengajuan'],
+    ['Persetujuan bunkering','Pengelola Area','orders','Periksa berkas dan putuskan permohonan'],
+    ['Verifikasi SPP','Admin Cabang','spp_ocr','Unggah dan cocokkan SPP dengan pesanan'],
+    ['Mulai pengisian','Admin Cabang','filling','Periksa syarat dan mulai pengisian'],
+    ['Pengisian aktual','Admin Cabang','filling_actual','Catat waktu, dermaga dan volume aktual'],
+    ['Konfirmasi KKM','KKM','flow_approval','Periksa dan konfirmasi volume diterima'],
+    ['BASTB','KKM dan petugas','bastb','Periksa berita acara serah terima']
+];
+
+    $links=$this->links();
+    $customer=get_instance()->session->userdata('USER_ROLE')==='CUSTOMER';
+    if (!$customer) {
+        $steps[0]=['Permohonan bunker','Admin Cabang','bunker','Buka formulir surat bunker cabang'];
+        $links['orders']='Pipeline_flow/area_approval';
+    }
+    foreach ($steps as $i=>$step) {
+        $key=$step[2];
+        $route=$customer && $i===0?'Pipeline_flow/create':$links[$key];
+        $steps[$i][4]=(!($customer && $i===2) && $this->allowed($key))?site_url($route):'';
+    }
+    return $resolved=$steps;
+ }
+
  public function links(){return array('transport_portal'=>'Pipeline_partner/transport','partner_revenue'=>'Pipeline_partner/revenue','customer_team'=>'Pipeline_customer_team','customer_team_toggle'=>'Pipeline_customer_team/settings','customer_kkm'=>'Pipeline_flow/approval','customer_supervision'=>'Pipeline_flow/supervision','flow_approval'=>'Pipeline_flow/approval','flow_settings'=>'Pipeline_flow/settings','customer_accounts'=>'Pipeline_customers','customer_dashboard'=>'Spbb/customer_dashboard','customer_order'=>'Pipeline_flow','customer_logo'=>'Pipeline_flow/profile','customer_vessels'=>'Spbb/customer_vessels','customer_documents'=>'Spbb/customer_documents','customer_users'=>'Spbb/customer_users','customer_history'=>'Spbb/customer_history','operator_dashboard'=>'Spbb_operator','operator_queue'=>'Spbb_operator/queue','operator_shift'=>'Spbb_operator/shift','operator_company'=>'Pipeline_operator_company','registration_approval'=>'Superadmin_registration','dashboard'=>'Pipanisasi','areas'=>'Pipeline_setup/areas','master'=>'Pipeline_setup/master','rates'=>'Pipeline_billing/rates','pass_rates'=>'Pipeline_documents/tariffs','bastb'=>'Pipeline_documents/index/BASTB','rdt'=>'Pipeline_documents/index/RDT','port_pass'=>'Pipeline_documents/index/PASS','filling'=>'Pipanisasi/filling','filling_actual'=>'Pipanisasi/filling_actual','orders'=>'Pipanisasi/orders','delivery'=>'Pipanisasi/delivery','spp_ocr'=>'Pipeline_spp','bunker'=>'Pipeline_setup/bunker','ksop'=>'Pipeline_setup/ksop','invoices'=>'Pipeline_billing/invoices','export'=>'Pipanisasi/export','receivables'=>'Pipeline_billing/receivables','users'=>'Pipeline_users','access_management'=>'Pipeline_users/access');}
  public function current($controller,$method){$c=strtolower((string)$controller);$m=strtolower((string)$method);if($c==='pipeline_partner')return $m==='revenue'?'partner_revenue':'transport_portal';if($c==='pipanisasi')return array('index'=>'dashboard',''=>'dashboard','orders'=>'orders','filling'=>'filling','filling_actual'=>'filling_actual','delivery'=>'delivery','export'=>'export')[$m]??'';
   if($c==='pipeline_documents'){if($m==='tariffs')return 'pass_rates';$kind=strtoupper((string)get_instance()->uri->segment(3));return array('BASTB'=>'bastb','RDT'=>'rdt','PASS'=>'port_pass')[$kind]??($m==='invoice'?'invoices':'');}if($c==='pipeline_spp')return 'spp_ocr';if($c==='pipeline_setup'){if(in_array($m,array('bunker','print_bunker'),true))return 'bunker';if(in_array($m,array('ksop','ksop_file'),true))return 'ksop';return in_array($m,array('master','areas'),true)?$m:'';}

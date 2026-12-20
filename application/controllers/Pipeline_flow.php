@@ -74,7 +74,8 @@ class Pipeline_flow extends CI_Controller
                 $error = $e->getMessage();
             }
         }
-        $this->render('flow_create',compact('company','profile','areas','vessels','members','supervisors','error','input'));
+        $vesselDefaults=$this->flow->vessel_defaults($company,$areas,$vessels);
+        $this->render('flow_create',compact('vesselDefaults','company','profile','areas','vessels','members','supervisors','error','input'));
     }
 
     public function edit($id)
@@ -124,7 +125,7 @@ class Pipeline_flow extends CI_Controller
     {
         $row = $this->request($id);
         $attachmentError='';
-        if(in_array($row['Status'],array('DRAFT','REVISION','SUBMITTED'),true) && $this->flow->approved_bunker($row)) {
+        if(in_array($row['Status'],array('DRAFT','REVISION','SUBMITTED'),true) && !$this->flow->manual_signed($row) && $this->flow->approved_bunker($row)) {
             try{$this->load->library('Pipeline_bunker_pdf');$this->pipeline_bunker_pdf->ensure($row);}catch(Throwable $e){$attachmentError=$e->getMessage();}
         }
         $letter = json_decode($row['Letter'],true);
@@ -132,7 +133,9 @@ class Pipeline_flow extends CI_Controller
         $rules = $this->flow->document_requirements($row);
         $files = $this->flow->files($id);
         $approvals = $this->flow->approvals($id);
-        $blockers = in_array($row['Status'],array('FILLING','FILLED','BA_APPROVAL','BASTB_APPROVAL','COMPLETED'),true)?array():$this->flow->start_blockers($row,$files);
+        $blockers = $row['Status']==='SUBMITTED'
+            ? $this->flow->document_blockers($row,true,$files)
+            : (in_array($row['Status'],array('FILLING','FILLED','BA_APPROVAL','BASTB_APPROVAL','COMPLETED'),true)?array():$this->flow->start_blockers($row,$files));
         $pending = $this->flow->pending($row);
         $supervisors = $this->flow->is_customer_editor($row)?$this->flow->supervisors($this->flow->company(),$row['CreatedBy']):array();
         $staff = $this->flow->staff();
@@ -171,7 +174,26 @@ class Pipeline_flow extends CI_Controller
                 $slot = $this->input->post('Slot');
                 if (!is_string($slot)) throw new RuntimeException('Jabatan tidak valid.');
                 if ($this->input->post('Confirm')!=='1') throw new RuntimeException('Baca dokumen dan centang konfirmasi.');
-                $this->flow->approve((int)$id,$slot,$this->input->post('DocumentHash'),$this->input->post());
+                $this->flow->approve((int)$id,$slot,$this->input->post('DocumentHash'),$this->input->post(),$_FILES['ManualLetter']??[]);
+                if ($slot==='BUNKER_SUPERVISOR') {
+                    $updated=$this->flow->find($id);
+                    $message='Disetujui. Menunggu Supervisi tingkat berikutnya.';
+                    if ($updated && $updated['Status']==='SUBMITTED') {
+                        $message='Surat bertanda tangan dilampirkan. Menunggu persetujuan Pengelola Area.';
+                        if (!$this->flow->manual_signed($updated)) {
+                            try {
+                                $this->load->library('Pipeline_bunker_pdf');
+                                $this->pipeline_bunker_pdf->ensure($updated);
+                                $message='PDF ber-QR dilampirkan. Menunggu persetujuan Pengelola Area.';
+                            } catch (Throwable $e) {
+                                $this->session->set_flashdata('Gagal','Persetujuan tersimpan, tetapi PDF belum terlampir. Buka ulang detail untuk mencoba lagi.');
+                                redirect('Pipeline_flow/detail/'.$id);return;
+                            }
+                        }
+                    }
+                    $this->session->set_flashdata('Berhasil',$message);
+                    redirect('Pipeline_flow/supervision');return;
+                }
             } else {
                 $this->flow->change((int)$id,$action,$this->input->post());
             }
@@ -188,12 +210,25 @@ class Pipeline_flow extends CI_Controller
                 redirect('Pipeline_flow');
                 return;
             }
-            $this->session->set_flashdata('Berhasil','Perubahan pesanan tersimpan.');
-            if ($action==='approve' && $this->input->post('Slot')==='BUNKER_SUPERVISOR'
-                && !$this->flow->find($id)) {
-                redirect('Pipeline_flow/supervision');
+            if ($action==='start_filling') {
+                redirect('Pipeline_flow/detail/'.$id.'#og-actual');
                 return;
             }
+            if ($action==='review') {
+                $this->session->set_flashdata('Berhasil','Verifikasi dokumen tersimpan.');
+                redirect('Pipeline_flow/detail/'.$id.'#og-docs');
+                return;
+            }
+            if ($action==='submit') {
+                $this->session->set_flashdata('Berhasil','Permohonan telah dikirim ke Supervisi. Menunggu keputusan.');
+                redirect('Pipeline_flow/detail/'.$id);return;
+            }
+            if ($action==='check_documents') {
+                $this->session->set_flashdata('Berhasil','Permohonan disetujui Pengelola Area. Lanjutkan verifikasi SPP.');
+                redirect('Pipeline_flow/detail/'.$id.'#verifikasi-sumber');
+                return;
+            }
+            $this->session->set_flashdata('Berhasil','Perubahan pesanan tersimpan.');
             if ($this->flow->staff() && in_array($action, array('revise', 'reject_file'), true)) {
                 redirect('Pipanisasi/orders');
                 return;
@@ -237,6 +272,12 @@ class Pipeline_flow extends CI_Controller
             return;
         }catch(RuntimeException $e){$this->session->set_flashdata('Gagal',$e->getMessage());}
         redirect('Pipanisasi/delivery?start='.substr($delivery['DeliveryDate'],0,10).'&end='.substr($delivery['DeliveryDate'],0,10).'&do='.(int)$id.'#do-'.(int)$id);
+    }
+
+    public function area_approval()
+    {
+        if (!$this->flow->staff()) show_error('Akses Pengelola Area diperlukan.',403);
+        $this->render('area_approval',['judul'=>'Persetujuan Bunkering','rows'=>$this->flow->listing(null,null,true),'tracking'=>$this->flow->revision_progress(null,null)]);
     }
 
     public function supervision()
@@ -305,6 +346,9 @@ class Pipeline_flow extends CI_Controller
         $url = site_url('Pipeline_flow/document/'.$id.'/'.$kind);
         $pdf = $this->input->get('pdf')==='1';
         if ($kind==='Bunker') {
+            if ($this->flow->manual_signed($row) && $this->flow->approved_bunker($row)) {
+                $this->file($id,'Signed');return;
+            }
             $this->load->library('Pipeline_bunker_pdf');
             if($pdf && $this->flow->approved_bunker($row)) {
                 $cached=$this->pipeline_bunker_pdf->ensure($row);

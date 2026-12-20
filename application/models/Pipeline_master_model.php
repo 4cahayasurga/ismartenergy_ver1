@@ -16,6 +16,13 @@ class Pipeline_master_model extends CI_Model {
   if(array_diff(array_keys($data),$allowed))throw new InvalidArgumentException('Kolom master tidak valid.');
   if(isset($data['IsActive'])&&!in_array($data['IsActive'],array(0,1),true))throw new InvalidArgumentException('Status tidak valid.');
   if($type==='vessel'&&isset($data['CompanyID'])){$parent=$this->record('company',$data['CompanyID']);if(!$parent||(int)$parent['SpbbID']!==(int)$row['SpbbID'])throw new RuntimeException('Perusahaan kapal harus berada di area yang sama.');}
+  if ($type==='company') {
+   $this->load->library('pipeline_entity');
+   $code=$this->pipeline_entity->resolve($row,'CompanyName');
+   $newCode=$this->pipeline_entity->resolve($data,'CompanyName');
+   if ($code && $newCode && $code!==$newCode) throw new RuntimeException('Nama tersebut milik kode perusahaan lain.');
+   $data['BusinessEntityID']=$code?:($newCode?:null);
+  }
   $table=$type==='company'?'PipelineCompany':'PipelineVessel';$key=$type==='company'?'CompanyID':'VesselID';$debug=$this->db->db_debug;$this->db->db_debug=false;
   try{if(!$this->db->where($key,(int)$id)->update($table,$data))throw new RuntimeException('Gagal menyimpan. Nama mungkin sudah digunakan pada area/perusahaan tersebut.');}finally{$this->db->db_debug=$debug;}
  }

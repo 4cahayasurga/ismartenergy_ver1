@@ -64,7 +64,7 @@ class Pipeline_billing_model extends CI_Model
         if ($this->db->table_exists('PipelineSppInvoice')) {
             $this->load_spp_billing();
             foreach ($this->spp_invoice->candidates() as $capture) {
-                $company=trim((string)$capture['Buyer']);
+                $company=$this->pipeline_entity->name($capture);
                 if ($company==='' || (float)$capture['OrderedLiters']<=0 || !$this->pipeline_finance->date_valid(substr((string)$capture['DeliveryDate'],0,10))) continue;
                 $key='SPP/'.$capture['SpbbID'].'/'.$company;
                 if (!isset($rows[$key])) $rows[$key]=array('DeliveryID'=>0,'SelectionID'=>'SPP:'.$capture['CaptureID'],
@@ -80,6 +80,7 @@ class Pipeline_billing_model extends CI_Model
     {
         $ci=get_instance();
         if (!isset($ci->spp)) $this->load->model('Pipeline_spp_model','spp');
+        $this->load->library('pipeline_entity');
         if (!isset($ci->spp_invoice)) $this->load->model('Pipeline_spp_invoice_model','spp_invoice');
     }
     public function invoice_spp_company($id,$branch)
@@ -90,14 +91,16 @@ class Pipeline_billing_model extends CI_Model
             throw new RuntimeException('Pilih perusahaan dari SPP cabang ini yang sudah diperiksa.');
         }
         $this->spp_invoice->available($r);
-        return array('CustomerID'=>$this->pipeline_finance->company_key(trim($r['Buyer'])), 'BillingCompany'=>trim($r['Buyer']));
+        $name=$this->pipeline_entity->name($r);
+        return array('CustomerID'=>$this->pipeline_finance->company_key($name), 'BillingCompany'=>$name);
     }
     public function candidate_spps($company,$branch,$start,$end)
     {
         $this->load_spp_billing();
-        return array_values(array_filter($this->spp_invoice->candidates(),function($r)use($company,$branch,$start,$end){
+        $code=$this->pipeline_entity->resolve(['Buyer'=>$company]);
+        return array_values(array_filter($this->spp_invoice->candidates(),function($r)use($company,$branch,$start,$end,$code){
             $date=substr((string)$r['DeliveryDate'],0,10);
-            return (int)$r['SpbbID']===(int)$branch && trim((string)$r['Buyer'])===$company && $date>=$start && $date<=$end;
+            return (int)$r['SpbbID']===(int)$branch && ($code?$this->pipeline_entity->resolve($r)===$code:trim((string)$r['Buyer'])===$company) && $date>=$start && $date<=$end;
         }));
     }
     public function invoice_company($id,$branch)

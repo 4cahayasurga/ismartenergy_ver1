@@ -12,6 +12,7 @@
 <?php else: ?>
 <div class="box box-primary"><div class="box-body">
 <p><?php $automaticNumber=trim((string)$profile['IssuerCode'])!==''; ?><?= $automaticNumber?'Sistem membuat nomor surat saat draf disimpan.':'Masukkan nomor surat yang ditetapkan perusahaan.' ?></p>
+<div id="vessel-info" role="status" class="help-block" hidden></div>
 <form method="post"><?php $this->load->view('pipeline/billing_token'); ?>
 <div class="row">
 <?php $options=array('SpbbID'=>array('Cabang',array_column($areas,'SpbbName','SpbbID')),'VesselID'=>array('Kapal',array_column($vessels,'VesselName','VesselID')));
@@ -34,3 +35,44 @@ foreach ($fields as $name=>$field): ?>
 <input id="flow-<?= $name ?>" class="form-control" name="<?= $name ?>" type="<?= $field[1] ?>" maxlength="<?= $field[2] ?>" <?= $field[1]==='number'?'min="0.001" step="0.001"':'' ?> value="<?= html_escape(is_scalar($input[$name]??null)?$input[$name]:'') ?>" required></div>
 <?php endforeach; ?></div><button class="btn btn-primary">Simpan Draf Surat</button></form></div></div>
 <?php endif; ?></section></div>
+<script>
+(function(){
+ const ship=document.getElementById('flow-VesselID'), area=document.getElementById('flow-SpbbID');
+ if(!ship||!area)return;
+ const master=<?= json_encode($vesselDefaults??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+ const info=document.getElementById('vessel-info');
+ const fields=['VesselCode','Flag','GrossTonnage','VesselType','MainTank','DailyTank'];
+ const labels={GrossTonnage:'DWT/GT',MainTank:'tangki utama',DailyTank:'tangki harian'};
+ let previous=null;
+ function fill(){
+  const selection=ship.value+'/'+area.value;
+  if(selection===previous)return;
+  const first=previous===null;
+  previous=selection;
+  const record=master[ship.value], branch=record&&record.area[area.value];
+  const values=branch||(record&&record.base)||{};
+  const conflicts=[],missing=[];
+  fields.forEach(function(name){
+   const field=document.getElementById('flow-'+name);
+   if(!field)return;
+   if(!first||!field.value)field.value=values[name]||'';
+   if(!field.value)missing.push(field.labels[0].textContent);
+   if(branch&&labels[name]&&record.base[name]&&Number(branch[name])!==Number(record.base[name])){
+    conflicts.push(labels[name]+' cabang '+branch[name]+', Customer '+record.base[name]);
+   }
+  });
+  info.hidden=!ship.value;
+  info.className=conflicts.length?'alert alert-warning':'help-block';
+  info.textContent=(branch?'Data kapal dari master cabang. ':'Data kapal dari master Customer. ')+
+   (conflicts.length?'Periksa perbedaan sebelum menyimpan ('+conflicts.join(' · ')+'). ':'')+
+   (missing.length?'Lengkapi kolom '+missing.join(', ')+'.':'');
+ }
+ const bind=function(){
+  if(window.jQuery)window.jQuery([ship,area]).on('change.vesselDefaults',fill);
+  else [ship,area].forEach(el=>el.addEventListener('change',fill));
+  fill();
+ };
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind);else bind();
+ window.addEventListener('pageshow',fill);
+})();
+</script>

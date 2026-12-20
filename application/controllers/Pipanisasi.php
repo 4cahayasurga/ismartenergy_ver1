@@ -147,6 +147,8 @@ class Pipanisasi extends CI_Controller
         list($start, $end) = $this->period();
         $this->load->model('Pipeline_flow_model','flow');
         $this->render('pipeline/orders', array('judul'=>'Pesanan Pipanisasi','start'=>$start,'end'=>$end,
+            'tracking'=>$this->flow->revision_progress($start,$end),
+            'returns'=>$this->flow->returned_files($start,$end),
             'rows'=>$this->flow->listing($start,$end),'statuses'=>$this->flow->statuses(),
             'orders'=>$this->Pipeline_model->orders($start,$end)));
     }
@@ -158,18 +160,23 @@ class Pipanisasi extends CI_Controller
 
     public function filling_actual()
     {
-        $this->filling_queue('filling_actual',array('FILLING','FILLED'));
+        $this->filling_queue('filling_actual',array('FILLING','TRANSPORT_CONFIRMED','FILLED'));
     }
 
     private function filling_queue($menu,$states)
     {
         $this->pipeline_access->require_menu($menu);
         $this->load->model('Pipeline_flow_model','flow');
-        $rows=array_filter($this->flow->listing(),function($row) use ($states) {
-            return in_array($row['Status'],$states,true) && ($row['Status']!=='TRANSPORT_CONFIRMED' || !$this->flow->start_blockers($row));
-        });
+        $groups=array_fill_keys($states,[]);
+        $other=[];
+        foreach ($this->flow->listing() as $row) {
+            if (isset($groups[$row['Status']])) $groups[$row['Status']][]=$row;
+            elseif ($row['Status']!=='COMPLETED') $other[]=$row;
+        }
+        $rows=array_merge(...array_values($groups));
+        $guide=array_merge($rows,$other);
         $this->render('pipeline/filling_queue',array('judul'=>$this->pipeline_access->menus()[$menu],
-            'rows'=>$rows,'statuses'=>$this->flow->statuses()));
+            'rows'=>$rows,'guide'=>$guide,'statuses'=>$this->flow->statuses()));
     }
 
     public function valid_date($value)

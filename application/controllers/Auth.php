@@ -101,7 +101,7 @@ class Auth extends CI_Controller
 		// 	if ($user) {
 		// 		$this->session->set_userdata([
 		// 				'MIS_LOGGED_ID'   => $user->UserID,
-		// 				'MIS_LOGGED_CORP'   => $this->input->post('corp'),
+		// 				'MIS_LOGGED_CORP'   => $this->Company,
 		// 				'MyCompany' => $this->Company,
 		// 				'MIS_LOGGED_NAME'   => $user->UserName,
 		// 				'MIS_LOGGED_TOKEN'  => json_encode($user),
@@ -227,7 +227,12 @@ class Auth extends CI_Controller
 			if ($user) {
 
 				if (password_verify($this->input->post('password'), $user->PasswordCI)) {
-					$this->recordLoginAttempt($attempt_key, $username, true);
+					$this->load->library('Pipeline_identity');
+                    if (!$this->pipeline_identity->account($user->UserID)) {
+                        is_pesan_saya('error','Akses akun atau perusahaan tidak aktif. Hubungi administrator untuk memeriksa hubungan perusahaan.');
+                        redirect('Auth');return;
+                    }
+                    $this->recordLoginAttempt($attempt_key, $username, true);
 					$this->session->sess_regenerate(TRUE);
                     $this->session->unset_userdata('pipeline_access_version');
                     $this->load->library('Pipeline_access');

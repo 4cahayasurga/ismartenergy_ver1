@@ -22,7 +22,7 @@ class Pipeline_bunker_pdf
     }
     public function ensure($row)
     {
-        $ci=get_instance();if(!$ci->flow->approved_bunker($row))return null;
+        $ci=get_instance();if($ci->flow->manual_signed($row)||!$ci->flow->approved_bunker($row))return null;
         $path=$ci->flow->bunker_pdf($row);
         if(!$path){
             require_once FCPATH.'vendor/autoload.php';$temp=sys_get_temp_dir().'/ismartenergy_ver1_pdf';

@@ -3,7 +3,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
 class Pipeline_user_model extends CI_Model {
  public function __construct(){parent::__construct();$this->load->library('Pipeline_user_policy',null,'user_policy');$this->load->library('Pipeline_access');}
  public function ready(){foreach(array('PipelineUserSecurity','PipelineUserAudit','PipelineMenuAccess','SpbbUserAccess') as $t)if(!$this->db->table_exists($t))return false;return true;}
- private function profile_query(){return $this->db->select('L.UserID,L.UserName,L.Email,L.UserRole,L.Active,L.SpbbID,B.CompanyName,ISNULL(S.AccessVersion,1) AccessVersion,S.DeletedAt',false)->from('Login L')->join('PipelineUserSecurity S','S.UserID=L.UserID','left')->join('JbtBusinessEntity B','B.BusinessEntityID=L.BusinessEntityID','left');}
+ private function profile_query(){return $this->db->select('L.UserID,L.UserName,L.Email,L.UserRole,L.Active,L.SpbbID,L.BusinessEntityID,L.NIB,B.IsActive CompanyActive,B.CompanyName,ISNULL(S.AccessVersion,1) AccessVersion,S.DeletedAt',false)->from('Login L')->join('PipelineUserSecurity S','S.UserID=L.UserID','left')->join('JbtBusinessEntity B','B.BusinessEntityID=L.BusinessEntityID','left');}
  public function user($id){return $this->profile_query()->where('L.UserID',$id)->get()->row_array();}
  public function listing($search='',$archived=false,$page=1){
   $filter=function()use($search,$archived){$this->profile_query();if(!$archived)$this->db->where('S.DeletedAt IS NULL',null,false);if($search!=='')$this->db->group_start()->like('L.UserID',$search)->or_like('L.UserName',$search)->or_like('L.Email',$search)->or_like('B.CompanyName',$search)->group_end();};
@@ -53,6 +53,11 @@ class Pipeline_user_model extends CI_Model {
   $areas=$this->user_policy->ids($areas);$menus=$this->user_policy->menu_keys($menus,$this->pipeline_access->menus());
   return $this->transaction($actor,function()use($id,$areas,$menus,$actor,$version){
    $user=$this->user($id);$this->expected($user,$version);if($this->user_policy->admin($user['UserID'],$user['UserRole']))throw new RuntimeException('Administrator memiliki seluruh akses. Ubah role melalui Pengaturan User untuk membatasi akses.');
+   if(in_array('customer_supervision',$menus,true)){
+       if($user['UserRole']!=='CUSTOMER'||empty($user['CompanyActive'])||(int)$user['Active']!==1)
+           throw new RuntimeException('Supervisi harus merupakan Customer aktif yang terhubung ke perusahaan aktif.');
+       $menus=['customer_supervision'];
+   }
    $valid=array_map('intval',array_column($this->areas(),'SpbbID'));if(array_diff($areas,$valid))throw new RuntimeException('Area tidak tersedia atau sudah tidak aktif.');
    $this->checked($this->db->where('UserID',$id)->delete('SpbbUserAccess'));foreach($areas as $area)$this->checked($this->db->insert('SpbbUserAccess',array('UserID'=>$id,'SpbbID'=>$area,'CreatedBy'=>$actor)));
    $this->checked($this->db->where('UserID',$id)->update('Login',array('SpbbID'=>$areas?$areas[0]:null)));$this->replace_menus($id,$menus);$v=$this->touch($id,$actor);$this->record($actor,$id,'ACCESS',array('Areas'=>$areas,'Menus'=>$menus));return $v;
@@ -62,11 +67,46 @@ class Pipeline_user_model extends CI_Model {
  public function restore($id,$actor,$version){return $this->transaction($actor,function()use($id,$actor,$version){$u=$this->user($id);if(!$u||$u['DeletedAt']===null||(int)$u['AccessVersion']!==(int)$version)throw new RuntimeException('Arsip berubah atau tidak ditemukan.');$this->checked($this->db->where('UserID',$id)->update('Login',array('Active'=>'0')));$this->checked($this->db->where('UserID',$id)->update('PipelineUserSecurity',array('DeletedAt'=>null)));$this->touch($id,$actor);$this->record($actor,$id,'RESTORE',array('Active'=>'0'));});}
 
  /** Hubungkan akun Customer ke badan usaha tanpa mengubah password atau role. */
+ public function companies(){
+    return $this->db->select('BusinessEntityID,CompanyName,NIB')->where('IsActive',1)
+        ->order_by('CompanyName')->get('JbtBusinessEntity')->result_array();
+ }
+ public function link_company($id,$entityId,$actor,$version){
+    if(!is_string($entityId)||!preg_match('/^[1-9][0-9]{0,9}$/D',$entityId)||(int)$entityId>2147483647)
+        throw new RuntimeException('Pilih perusahaan aktif.');
+    return $this->transaction($actor,function()use($id,$entityId,$actor,$version){
+        $user=$this->user($id);
+        $this->expected($user,$version);
+        $entity=$this->db->query('SELECT BusinessEntityID,NIB FROM JbtBusinessEntity WITH (UPDLOCK,HOLDLOCK) WHERE BusinessEntityID=? AND IsActive=1',[(int)$entityId])->row_array();
+        if(!$entity)throw new RuntimeException('Perusahaan tidak aktif atau tidak ditemukan.');
+        return $this->assign_company($user,(int)$entityId,$entity['NIB'],$actor);
+    });
+ }
+ private function assign_company($user,$entityId,$nib,$actor){
+    $id=$user['UserID'];
+    $old=(int)$user['BusinessEntityID'];
+    if($old===$entityId && $user['NIB']===$nib)return $entityId;
+    $values=['BusinessEntityID'=>$entityId,'NIB'=>$nib];
+    if($old!==$entityId){
+        foreach(['PipelineCustomerVesselAccess','PipelineCustomerPasswordInvite'] as $table){
+            if($this->db->table_exists($table))$this->checked($this->db->where('UserID',$id)->delete($table));
+        }
+        if($old && $user['UserRole']==='CUSTOMER'){
+            $this->checked($this->db->where('UserID',$id)->delete('SpbbUserAccess'));
+            $this->checked($this->db->where('UserID',$id)->where('MenuKey','customer_team')->delete('PipelineMenuAccess'));
+            $values['SpbbID']=null;
+        }
+    }
+    $this->checked($this->db->where('UserID',$id)->update('Login',$values));
+    $this->touch($id,$actor);
+    $this->record($actor,$id,'CUSTOMER_COMPANY',['before'=>['BusinessEntityID'=>$old,'NIB'=>$user['NIB']],'BusinessEntityID'=>$entityId,'NIB'=>$nib]);
+    return $entityId;
+ }
  public function bind_customer($id,$nib,$company,$actor,$version){
   if(!is_string($id)||!is_string($nib)||!is_string($company)||!preg_match('/^[0-9]{5,20}$/D',$nib)||trim($company)===''||mb_strlen($company)>150)throw new RuntimeException('Pilih Customer, isi NIB 5–20 digit dan nama perusahaan maksimal 150 karakter.');
   return $this->transaction($actor,function()use($id,$nib,$company,$actor,$version){$user=$this->user($id);$this->expected($user,$version);if($user['UserRole']!=='CUSTOMER'||$user['DeletedAt']!==null)throw new RuntimeException('Pilih akun Customer yang belum diarsipkan.');
    $entity=$this->db->where('NIB',$nib)->get('JbtBusinessEntity')->row_array();if($entity){if(!(int)$entity['IsActive'])throw new RuntimeException('Badan usaha tidak aktif.');if(trim($entity['CompanyName'])!==trim($company))throw new RuntimeException('NIB sudah terdaftar dengan nama '.$entity['CompanyName'].'. Gunakan nama yang terdaftar.');$entityId=(int)$entity['BusinessEntityID'];}else{$q=$this->db->query('INSERT INTO JbtBusinessEntity(NIB,CompanyName,CreatedBy) OUTPUT INSERTED.BusinessEntityID ID VALUES(?,?,?)',array($nib,trim($company),$actor),true);$this->checked((bool)$q);$entityId=(int)$q->row()->ID;}
-   $old=$this->db->select('BusinessEntityID,NIB')->where('UserID',$id)->get('Login')->row_array();$this->checked($this->db->where('UserID',$id)->update('Login',array('BusinessEntityID'=>$entityId,'NIB'=>$nib)));$this->touch($id,$actor);$this->record($actor,$id,'CUSTOMER_COMPANY',array('before'=>$old,'BusinessEntityID'=>$entityId,'NIB'=>$nib));return $entityId;
+   return $this->assign_company($user,$entityId,$nib,$actor);
   });
  }
 }

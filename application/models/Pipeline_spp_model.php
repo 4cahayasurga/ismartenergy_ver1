@@ -146,6 +146,15 @@ class Pipeline_spp_model extends CI_Model
                 if (!$saved) throw new RuntimeException('Lampiran SPP tidak ditemukan setelah disimpan.');
                 $documentId=$saved['DocumentID'];
             }
+            $this->load->library('pipeline_entity');
+            $buyer=$this->pipeline_entity->resolve($attachOnly?$capture:['Buyer'=>$fields['Buyer']]);
+            if (!empty($capture['ProposedRequestID'])) {
+                $request=$this->db->select('BusinessEntityID')->where('RequestID',$capture['ProposedRequestID'])
+                    ->where('SpbbID',$capture['SpbbID'])->get('PipelineFlowRequest')->row_array();
+                if (!$buyer || !$request || $buyer!==(int)$request['BusinessEntityID'])
+                    throw new RuntimeException('Periksa pembeli SPP. Kode perusahaan tidak sesuai permohonan.');
+            }
+            $fields['BusinessEntityID']=$buyer?:null;
             $fields+=array('Status'=>'CONFIRMED','DeliveryID'=>$deliveryId?:null,'DocumentID'=>$documentId,
                 'ConfirmedBy'=>$attachOnly?$capture['ConfirmedBy']:$this->session->userdata('MIS_LOGGED_ID'),'ConfirmedAt'=>$attachOnly?$capture['ConfirmedAt']:date('Y-m-d H:i:s'),'UpdatedAt'=>date('Y-m-d H:i:s'));
             if (!$this->db->where('CaptureID',(int)$id)->update('PipelineSppCapture',$fields) || !$this->db->trans_status()) throw new RuntimeException('Hasil SPP gagal disimpan.');

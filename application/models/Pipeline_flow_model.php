@@ -22,7 +22,7 @@ class Pipeline_flow_model extends CI_Model
 
     public function statuses()
     {
-        return array('DRAFT'=>'Draf','SUBMITTED'=>'Menunggu Verfikasi Pihak Bunkering','REVISION'=>'Perlu Perbaikan',
+        return array('DRAFT'=>'Draf · Belum dikirim ke Supervisi','SUBMITTED'=>'Menunggu Persetujuan Pengelola Area','REVISION'=>'Perlu Perbaikan',
             'WAIT_TRANSPORT'=>'Menunggu Verifikasi Surat Pengantar Pengiriman','TRANSPORT_CONFIRMED'=>'Siap Pengisian','FILLING'=>'Sedang Pengisian','FILLED'=>'Pengisian Selesai - Siap Buat BA',
             'BA_APPROVAL'=>'Menunggu Approval BA Pengisian','BASTB_APPROVAL'=>'Menunggu Approval BASTB','COMPLETED'=>'BASTB Terbit');
     }
@@ -75,22 +75,86 @@ class Pipeline_flow_model extends CI_Model
         return null;
     }
 
-    public function listing($start=null,$end=null)
+    public function listing($start=null,$end=null,$areaApproval=false)
     {
         $company = $this->company();
         $areas = $this->staff() ? array_column($this->operations->billing->branches(),'SpbbID') : array();
         if ($company) $this->db->where('BusinessEntityID',$company['BusinessEntityID']);
         elseif ($areas) $this->db->where_in('SpbbID',$areas)->where('Status !=','DRAFT');
         else return array();
+        if ($areaApproval) {
+            if ($company || !$areas) return [];
+            $this->db->where_not_in('Status',['DRAFT','REVISION']);
+        }
         if ($start) $this->db->where('RequestDate >=',$start);
         if ($end) $this->db->where('RequestDate <=',$end);
         $rows=$this->db->order_by('RequestID','DESC')->get('PipelineFlowRequest')->result_array();
+        if ($areaApproval) {
+            $verified=[];
+            foreach (array_chunk($rows,500) as $batch) {
+                $proofs=$this->db->select('RequestID,DocumentHash,DocumentNo')->where('Slot','BUNKER_SUPERVISOR')
+                    ->where_in('RequestID',array_column($batch,'RequestID'))->get('PipelineFlowApproval')->result_array();
+                $proofs=array_column($proofs,null,'RequestID');
+                foreach ($batch as $request) {
+                    if ($this->approved_bunker($request,$proofs)) $verified[]=$request;
+                }
+            }
+            return $verified;
+        }
         if ($company) return array_values(array_filter($rows,function($row){
             return $this->supervisor_state($row)!=='CANCELLED';
         }));
         return array_values(array_filter($rows,function($row){
             return $row['Status']!=='REVISION' && $this->approved_bunker($row);
         }));
+    }
+
+    // Ringkasan penolakan untuk area terkait, tanpa membuka akses ke isi draf.
+    public function revision_progress($start,$end)
+    {
+        if (!$this->staff() || $this->company()) return [];
+        $areas=array_column($this->operations->billing->branches(),'SpbbID');
+        if (!$areas) return [];
+        $rows=$this->db->select('r.RequestNo,r.Requirements,r.Signers,r.CreatedBy')
+            ->from('PipelineFlowRequest r')->where_in('r.SpbbID',$areas)
+            ->where('r.Status','REVISION')
+            ->where(($start?['r.RequestDate >='=>$start]:[])+($end?['r.RequestDate <='=>$end]:[]))
+            ->where("EXISTS (SELECT 1 FROM PipelineDocumentAudit a WHERE a.RecordID=r.RequestID AND a.Kind='customer_flow' AND a.Action='RETURN')",null,false)
+            ->order_by('r.RequestID','DESC')->get()->result_array();
+        $items=[];
+        foreach ($rows as $row) {
+            $state=$this->supervisor_state($row);
+            if (!in_array($state,['PENDING','REVISE','REJECTED'],true)) continue;
+            $pending=$state==='PENDING';
+            $actor=$pending?(json_decode($row['Signers'],true)['BUNKER_SUPERVISOR']??'Supervisi'):$row['CreatedBy'];
+            $items[]=['RequestNo'=>$row['RequestNo'],'tracking'=>true,'stage'=>$pending?1:($state==='REJECTED'?-1:0),
+                'owner'=>$actor,'info'=>$state==='REJECTED'?'Ditolak Supervisi':($pending?
+                'Diajukan ulang. Menunggu persetujuan Supervisi ('.$actor.'). Setelah disetujui, Pengelola Area memeriksa kembali dokumen.':
+                'Menunggu perbaikan dan pengajuan ulang oleh '.$actor.'.')];
+        }
+        return $items;
+    }
+
+    public function returned_files($start,$end)
+    {
+        if (!$this->staff() || $this->company()) return [];
+        $areas=array_column($this->operations->billing->branches(),'SpbbID');
+        if (!$areas) return [];
+        $rows=$this->db->select('r.RequestNo,r.CreatedBy,f.Kind,f.ReviewedBy,f.ReviewedAt,f.VerificationJson')
+            ->from('PipelineFlowRequest r')->join('PipelineFlowFile f','f.RequestID=r.RequestID')
+            ->where_in('r.SpbbID',$areas)->where('r.Status','REVISION')
+            ->where('r.RequestDate >=',$start)->where('r.RequestDate <=',$end)
+            ->where('f.Reviewed',0)->order_by('f.ReviewedAt','DESC')->get()->result_array();
+        $result=[];
+        foreach ($rows as $item) {
+            $manual=json_decode($item['VerificationJson'],true)['manual']??[];
+            if (($manual['status']??'')!=='REJECTED') continue;
+            unset($item['VerificationJson']);
+            $item['document']=$this->labels()[$item['Kind']]??$item['Kind'];
+            $item['reason']=$manual['note']??'';
+            $result[]=$item;
+        }
+        return $result;
     }
 
     public function verified_sources($row)
@@ -132,7 +196,7 @@ class Pipeline_flow_model extends CI_Model
         $areas=$this->staff()?array_column($this->operations->billing->branches(),'SpbbID'):array();
         if (!$areas) return array();
         $rows=$this->db->select('RequestID,RequestNo,SpbbID,Letter,Status,CaptureID')
-            ->where_in('SpbbID',$areas)->where_in('Status',array('SUBMITTED','WAIT_TRANSPORT','TRANSPORT_CONFIRMED'))
+            ->where_in('SpbbID',$areas)->where_in('Status',array('WAIT_TRANSPORT','TRANSPORT_CONFIRMED'))
             ->order_by('RequestID','DESC')->get('PipelineFlowRequest')->result_array();
         return array_column(array_filter($rows,function($row){
             return $this->approved_bunker($row) && bccomp($this->source_remaining($row),'0',3)>0;
@@ -333,6 +397,54 @@ class Pipeline_flow_model extends CI_Model
         }
     }
 
+    public function vessel_defaults($company,$areas,$vessels)
+    {
+        if (!$company || !$vessels) return [];
+        $fields=['VesselID','GrossTonnage','VesselType'];
+        foreach (['DeadweightTonnage','MainTankLiters','DailyTankLiters','Flag','VesselCode'] as $field) {
+            if ($this->db->field_exists($field,'JbtVessel')) $fields[]=$field;
+        }
+        $master=array_column($this->db->select(implode(',',$fields))->where('IsActive',1)
+            ->where('BusinessEntityID',$company['BusinessEntityID'])->get('JbtVessel')->result_array(),null,'VesselID');
+        $key=static function($value){
+            return preg_replace('/[^A-Z0-9]/','',strtoupper((string)$value));
+        };
+        $this->load->library('pipeline_entity');
+        $owner=(int)$company['BusinessEntityID'];
+        $matches=[];
+        if ($areas && $owner>0) {
+            $rows=$this->db->select('C.SpbbID,C.BusinessEntityID,C.CompanyName,V.VesselName,V.VesselCode,V.Flag,V.GrossTonnage,V.VesselType,V.MainTank,V.DailyTank')
+                ->from('PipelineVessel V')->join('PipelineCompany C','C.CompanyID=V.CompanyID')
+                ->where_in('C.SpbbID',array_column($areas,'SpbbID'))->where('C.IsActive',1)->where('V.IsActive',1)->get()->result_array();
+            foreach ($rows as $row) {
+                if ($this->pipeline_entity->resolve($row,'CompanyName')===$owner) $matches[$key($row['VesselName'])][(int)$row['SpbbID']][]=$row;
+            }
+        }
+        $number=static function($n){
+            return (float)$n>0?(string)(float)$n:'';
+        };
+        $result=[];
+        foreach ($vessels as $ship) {
+            $id=(int)$ship['VesselID'];
+            if (!isset($master[$id])) continue;
+            $v=$master[$id];
+            $base=['VesselCode'=>trim($v['VesselCode']??'')?:$this->pipeline_bunker_number->known_vessel($ship['VesselName']),
+                'Flag'=>$v['Flag']??'','GrossTonnage'=>$number($v['GrossTonnage'])?:$number($v['DeadweightTonnage']??0),
+                'VesselType'=>$v['VesselType'],'MainTank'=>$number($v['MainTankLiters']??0),'DailyTank'=>$number($v['DailyTankLiters']??0)];
+            $result[$id]=['base'=>$base,'area'=>[]];
+            foreach ($matches[$key($ship['VesselName'])]??[] as $area=>$candidates) {
+                if (count($candidates)!==1) continue;
+                $values=$base;
+                foreach ($base as $field=>$fallback) {
+                    $value=trim((string)$candidates[0][$field]);
+                    if ($value!=='' && $value!=='0') $values[$field]=$value;
+                }
+                $result[$id]['area'][$area]=$values;
+            }
+        }
+        return $result;
+    }
+
     public function create($input)
     {
         return $this->operations->transaction(function () use ($input) {
@@ -509,8 +621,8 @@ class Pipeline_flow_model extends CI_Model
             $check=json_decode($file['VerificationJson']??'',true);
             if (($check['manual']['status']??'')==='REJECTED') {
                 $blockers[]=$label.' ditolak: '.($check['manual']['note']??'');
-            } elseif ($kind==='Signed' && ($check['status']??'')!=='MATCH') {
-                $blockers[]=$label.' belum lulus verifikasi QR.';
+            } elseif ($kind==='Signed' && !$this->signed_valid($row,$file,$check)) {
+                $blockers[]=$label.' belum cocok dengan persetujuan Supervisi.';
             } elseif ($reviewed && !(int)$file['Reviewed']) {
                 $blockers[]=$label.' menunggu verifikasi manual.';
             }
@@ -521,6 +633,7 @@ class Pipeline_flow_model extends CI_Model
     public function document_requirements($row)
     {
         $rules=(array)json_decode($row['Requirements'],true);
+        $rules['Signed']=true;
         $rules['Supervision']=true;
         $rules['Payment']=true;
         return $rules+array_fill_keys(array_keys($this->labels()),false);
@@ -561,7 +674,7 @@ class Pipeline_flow_model extends CI_Model
         $rejected=$action==='reject_file';
         $note=$this->text($input,'ReviewNote',1000,$rejected);
         $check=(array)json_decode($file['VerificationJson']??'',true);
-        if (!$rejected && $kind==='Signed' && ($check['status']??'')!=='MATCH') throw new RuntimeException('QR persetujuan belum sah.');
+        if (!$rejected && $kind==='Signed' && !$this->signed_valid($row,$file,$check)) throw new RuntimeException('Lampiran tidak cocok dengan persetujuan Supervisi.');
         $at=date('Y-m-d H:i:s');
         $check['manual']=array('status'=>$rejected?'REJECTED':'APPROVED','note'=>$note,
             'name'=>$this->session->userdata('MIS_LOGGED_NAME'),'by'=>$this->actor(),'at'=>$at);
@@ -572,8 +685,7 @@ class Pipeline_flow_model extends CI_Model
         if ($rejected) {
             $this->return_for_revision($row,mb_substr($this->labels()[$kind].' ditolak: '.$note,0,1000),
                 array('DeliveryID'=>null,'TotalizerStart'=>null));
-        } elseif ($row['Status']==='SUBMITTED' && !$this->document_blockers($row,true)) {
-            $this->update($row,array('Status'=>'WAIT_TRANSPORT','Note'=>''),'DOCS_READY');
+
         }
     }
 
@@ -621,6 +733,9 @@ class Pipeline_flow_model extends CI_Model
     public function change($id,$action,$input)
     {
         $this->operations->transaction(function () use ($id,$action,$input) {
+            if (in_array($action,['start_filling','finish_filling'],true)) {
+                $this->db->query('SELECT RequestID FROM PipelineFlowRequest WITH (UPDLOCK,HOLDLOCK) WHERE RequestID=?',[(int)$id]);
+            }
             $row = $this->find($id);
             if (!$row) throw new RuntimeException('Pesanan tidak tersedia.');
             if (in_array($action,array('edit_order','cancel_order'),true)) {
@@ -662,7 +777,11 @@ class Pipeline_flow_model extends CI_Model
             }
             if ($action==='check_documents' && $status==='SUBMITTED') {
                 $this->ready_for_transport($row,true);
-                $this->update($row,array('Status'=>'WAIT_TRANSPORT','Note'=>$this->text($input,'Note',1000,false)),'DOCS_READY');
+                $note=$this->text($input,'Note',1000,false);
+                $ok=$this->db->where('RequestID',$id)->where('Status','SUBMITTED')
+                    ->update('PipelineFlowRequest',['Status'=>'WAIT_TRANSPORT','Note'=>$note,'UpdatedAt'=>date('Y-m-d H:i:s')]);
+                if (!$ok || $this->db->affected_rows()!==1) throw new RuntimeException('Status pesanan berubah. Muat ulang halaman.');
+                $this->operations->audit('customer_flow',$id,'AREA_OK',['Event'=>'AREA_APPROVE','By'=>$this->actor(),'Note'=>$note,'Status'=>'WAIT_TRANSPORT']);
                 return;
             }
             if ($action==='verify_source' && $this->awaiting_source($row)) {
@@ -688,11 +807,14 @@ class Pipeline_flow_model extends CI_Model
                 $source=$this->verify_source($row,$capture,$input['ResolveLegacy']??null,$resolvedDelivery);
                 $deliveryId=$resolvedDelivery?(string)$resolvedDelivery:'';
                 $this->operations->audit('customer_flow',(int)$row['RequestID'],'SOURCE_ID',array(
-                    'CaptureID'=>$capture['CaptureID'],'SPPIdentity'=>$capture['VehicleOrVessel'],
+                    'BusinessEntityID'=>(int)$row['BusinessEntityID'],'CaptureID'=>$capture['CaptureID'],'SPPIdentity'=>$capture['VehicleOrVessel'],
                     'VesselIdentity'=>$this->vessel_identity($row)));
                 $this->db->insert('PipelineFlowSource',array('RequestID'=>$row['RequestID'],'CaptureID'=>$capture['CaptureID'],
                     'SourceKey'=>$source,'VerifiedBy'=>$this->actor()));
-                $this->db->where('CaptureID',$capture['CaptureID'])->update('PipelineSppCapture',array('ProposedRequestID'=>$row['RequestID']));
+                $bound=$this->db->where('CaptureID',$capture['CaptureID'])->group_start()
+                    ->where('BusinessEntityID',null)->or_where('BusinessEntityID',(int)$row['BusinessEntityID'])->group_end()
+                    ->update('PipelineSppCapture',array('ProposedRequestID'=>$row['RequestID'],'BusinessEntityID'=>(int)$row['BusinessEntityID']));
+                if (!$bound || $this->db->affected_rows()!==1) throw new RuntimeException('Kode perusahaan SPP berubah. Muat ulang pesanan.');
                 $linkedDelivery=$deliveryId!==''?$this->operations->billing->delivery((int)$deliveryId):null;
                 $this->update($row,array('Status'=>'TRANSPORT_CONFIRMED','CaptureID'=>$row['CaptureID']?:$capture['CaptureID'],
                     'SourceKey'=>$row['SourceKey']?:$source,'SourceKind'=>$row['SourceKind']?:$kind,
@@ -704,11 +826,13 @@ class Pipeline_flow_model extends CI_Model
                 $blockers=$this->start_blockers($row);
                 if ($blockers) throw new RuntimeException(implode(' ',$blockers));
                 $capture=$this->aggregate_source($row);
+                $start=$this->meter_start($row,$input);
+                $this->save_delivery_meter($row,$start);
                 $started=(new DateTimeImmutable('now',new DateTimeZone('Asia/Makassar')))->format('Y-m-d H:i:s');
-                $progress=array('BranchWorkflow'=>'ACTIVE','StartedBy'=>$this->actor(),'StartedName'=>$this->session->userdata('MIS_LOGGED_NAME'),
+                $progress=array('TotalizerStart'=>$start,'BranchWorkflow'=>'ACTIVE','StartedBy'=>$this->actor(),'StartedName'=>$this->session->userdata('MIS_LOGGED_NAME'),
                     'StartedAt'=>$started,'OrderedLiters'=>(string)$capture['OrderedLiters'],
                     'SourceDocuments'=>array_map(function($source){return array_intersect_key($source,array_flip(array('CaptureID','LONumber','ShipmentNo','OrderedLiters','FileHash')));},$this->verified_sources($row)));
-                $this->update($row,array('Status'=>'FILLING','BA'=>$this->json($progress)),'FILL_START');
+                $this->update($row,array('Status'=>'FILLING','TotalizerStart'=>$start,'BA'=>$this->json($progress)),'FILL_START');
                 return;
             }
             if($action==='finish_filling' && $status==='FILLING'){
@@ -729,7 +853,7 @@ class Pipeline_flow_model extends CI_Model
     {
         $supervision=array('PENDING'=>'Menunggu Approval Supervisi','REVISE'=>'Perlu Revisi Customer','REJECTED'=>'Ditolak Supervisi','CANCELLED'=>'Dibatalkan');
         if (in_array($row['Status'],array('DRAFT','REVISION'),true) && isset($supervision[$this->supervisor_state($row)])) return $supervision[$this->supervisor_state($row)];
-        if ($row['Status']==='SUBMITTED' && $this->supervisor_state($row)==='APPROVED') return 'Disetujui Supervisi · Menunggu Verifikasi Admin Cabang';
+        if ($row['Status']==='SUBMITTED' && $this->supervisor_state($row)==='APPROVED') return 'Disetujui Supervisi · Menunggu Persetujuan Pengelola Area';
         $phase = $this->filling_progress($row)['BranchWorkflow'] ?? '';
         $labels = array('ACTIVE'=>'Proses Pengisian', 'KKM'=>'Menunggu Konfirmasi KKM',
             'REVIEW'=>'Review Selisih', 'FINAL'=>'Terkonfirmasi · BASTB Terbit');
@@ -765,7 +889,11 @@ class Pipeline_flow_model extends CI_Model
 
     private function finish_branch_filling($row, $input)
     {
-        $actual = $this->branch_volume($input, 'VolumeLiters');
+        $start=$this->meter_start($row,$input);
+        $end=$this->text($input,'TotalizerEnd',30);
+        if (!preg_match('/^\d{1,12}(?:\.\d{1,3})?$/D',$end) || bccomp($end,$start,3)<=0)
+            throw new RuntimeException('Totalizer akhir harus lebih besar dari awal, maksimal tiga desimal.');
+        $actual=bcsub($end,$start,3);
         $capture=$this->aggregate_source($row);
         if (!$capture || $capture['Status']!=='CONFIRMED' || bccomp($actual, (string)$capture['OrderedLiters'], 3)>0) {
             throw new RuntimeException('Volume aktual melebihi SPP atau SPP belum terkonfirmasi.');
@@ -789,7 +917,9 @@ class Pipeline_flow_model extends CI_Model
             'FillingNote'=>$this->text($input,'FillingNote',1000,false),
             'DocumentNo'=>'BASTB/'.$row['RequestID'].'/'.(!empty($letter['IssuerCode'])?$letter['IssuerCode'].'/':'').substr($date,0,4),
             'DocumentDate'=>date('Y-m-d')));
-        $this->update($row, array('Status'=>'FILLED', 'BA'=>$this->json($data)), 'FILL_END');
+        $this->save_delivery_meter($row,$start,$end);
+        $meters=['TotalizerStart'=>$start,'TotalizerEnd'=>$end];
+        $this->update($row, $meters+array('Status'=>'FILLED', 'BA'=>$this->json($meters+$data)), 'FILL_END');
     }
 
     private function confirm_branch_filling($row, $input)
@@ -827,7 +957,7 @@ class Pipeline_flow_model extends CI_Model
     {
         $used=array_column($this->verified_sources($row),'CaptureID');
         if ($used) $this->db->where_not_in('S.CaptureID',$used);
-        return $this->db->select('S.CaptureID,S.SpbbID,S.VehicleOrVessel,S.OriginalName,S.LONumber,S.ShipmentNo,S.DeliveryDate,S.OrderedLiters,S.Buyer,S.ProductName,S.FileHash')
+        return $this->db->select('S.CaptureID,S.SpbbID,S.VehicleOrVessel,S.OriginalName,S.LONumber,S.ShipmentNo,S.DeliveryDate,S.OrderedLiters,S.BusinessEntityID,S.Buyer,S.ProductName,S.FileHash')
             ->from('PipelineSppCapture S')->join('PipelineFlowRequest R','R.CaptureID=S.CaptureID','left')
             ->where('R.RequestID IS NULL',null,false)
             ->where('S.SpbbID',$row['SpbbID'])->group_start()->where('S.ProposedRequestID',null)->or_where('S.ProposedRequestID',$row['RequestID'])->group_end()->where('S.Status','CONFIRMED')->order_by('S.CaptureID','DESC')->get()->result_array();
@@ -928,8 +1058,12 @@ class Pipeline_flow_model extends CI_Model
             $differences[]='Identitas SPP "'.$capture['VehicleOrVessel'].'" berbeda dari kapal "'.$letter['VesselName']
                 .'" / registrasi "'.($vessel['RegistrationNo']??'belum diisi').'".';
         }
-        if ($normalize($capture['Buyer'])==='' || $normalize($capture['Buyer'])!==$normalize($letter['CompanyName'])) {
-            $differences[]='Pembeli SPP "'.$capture['Buyer'].'" berbeda dari perusahaan permohonan "'.$letter['CompanyName'].'".';
+        $this->load->library('pipeline_entity');
+        $buyer=$this->pipeline_entity->resolve($capture);
+        if (!$buyer) {
+            $differences[]='Kode pembeli belum dapat ditentukan. Periksa data pembeli pada SPP dan master perusahaan.';
+        } elseif ($buyer!==(int)$row['BusinessEntityID']) {
+            $differences[]='Kode pembeli SPP '.$buyer.' berbeda dari kode perusahaan permohonan '.(int)$row['BusinessEntityID'].'.';
         }
         if (!$capture['DeliveryDate'] || substr((string)$capture['DeliveryDate'],0,10)!==$letter['FillingDate']) {
             $differences[]='Tanggal SPP '.substr((string)$capture['DeliveryDate'],0,10).' berbeda dari rencana pengisian '.$letter['FillingDate'].'.';
@@ -962,18 +1096,28 @@ class Pipeline_flow_model extends CI_Model
         return hash('sha256',json_encode(array((int)$capture['CaptureID'],array_column($conflicts,'DocumentID'))));
     }
 
-    private function finish($row,$input)
+    private function meter_start($row,$input)
     {
-        $this->load->library('Pipeline_finance');
-        list($start,$end)=$this->pipeline_finance->totalizers($this->text($input,'TotalizerStart',30),$this->text($input,'TotalizerEnd',30));
-        $capture=$this->aggregate_source($row);
-        if(!$capture || round($end-$start,3)>(float)$capture['OrderedLiters'])throw new RuntimeException('Selisih totalizer melebihi volume SPP. Periksa angka awal dan akhir.');
-        if($row['DeliveryID']){
-            $delivery=$this->operations->billing->delivery($row['DeliveryID']);
-            if(!$delivery||$this->operations->billing->billed($delivery['DeliveryID']))throw new RuntimeException('DO sudah ditagihkan atau tidak tersedia.');
-            if(!$this->db->where('DeliveryID',$delivery['DeliveryID'])->update('PipelineDelivery',array('TotalizerStart'=>$start,'TotalizerEnd'=>$end,'TotalizerUpdatedBy'=>$this->actor(),'TotalizerUpdatedAt'=>date('Y-m-d H:i:s'))))throw new RuntimeException('Totalizer DO gagal disimpan.');
-        }
-        $this->update($row,array('Status'=>'FILLED','TotalizerStart'=>$start,'TotalizerEnd'=>$end),'FILL_END');
+        $start=(string)($row['TotalizerStart']??$this->text($input,'TotalizerStart',30));
+        if (!preg_match('/^\d{1,12}(?:\.\d{1,3})?$/D',$start))
+            throw new RuntimeException('Periksa totalizer awal, maksimal tiga desimal.');
+        return $start;
+    }
+
+    private function save_delivery_meter($row,$start,$end=null)
+    {
+        if (!$row['DeliveryID']) return;
+        $id=(int)$row['DeliveryID'];
+        $delivery=$this->operations->billing->delivery($id);
+        if (!$delivery || (int)$delivery['SpbbID']!==(int)$row['SpbbID'] || $this->operations->billing->billed($id))
+            throw new RuntimeException('DO sudah ditagihkan atau tidak tersedia.');
+        if ($end===null && isset($delivery['TotalizerStart']) && bccomp((string)$delivery['TotalizerStart'],$start,3)===0) return;
+        $values=['TotalizerStart'=>$start,'TotalizerUpdatedBy'=>$this->actor(),'TotalizerUpdatedAt'=>date('Y-m-d H:i:s')];
+        if ($end!==null) $values['TotalizerEnd']=$end;
+        $this->db->where('DeliveryID',$id)->group_start()->where('TotalizerStart',null)->or_where('TotalizerStart',$start)->group_end();
+        if ($end!==null) $this->db->group_start()->where('TotalizerEnd',null)->or_where('TotalizerEnd',$end)->group_end();
+        if (!$this->db->update('PipelineDelivery',$values) || $this->db->affected_rows()!==1)
+            throw new RuntimeException('Totalizer DO berbeda. Periksa DO sebelum melanjutkan.');
     }
 
     public function make_ba($id,$input)
@@ -1018,11 +1162,11 @@ class Pipeline_flow_model extends CI_Model
     }
 
     /** Memeriksa approval terhadap snapshot surat yang sekarang, bukan sekadar keberadaan QR. */
-    public function approved_bunker($row)
+    public function approved_bunker($row,$proofs=null)
     {
         if ($this->supervisor_state($row)==='CANCELLED') return null;
         if ($row['Status']==='REVISION') return null;
-        $approval=$this->approvals($row['RequestID'])['BUNKER_SUPERVISOR']??null;
+        $approval=$proofs===null?($this->approvals($row['RequestID'])['BUNKER_SUPERVISOR']??null):($proofs[$row['RequestID']]??null);
         return $approval && hash_equals($approval['DocumentHash'],hash('sha256',$row['Letter'])) && $approval['DocumentNo']===$row['RequestNo']?$approval:null;
     }
     public function bunker_pdf($row)
@@ -1140,6 +1284,7 @@ class Pipeline_flow_model extends CI_Model
         $this->db->where('RequestID',$id)->where_in('Slot',$this->bunker_approval_slots())->delete('PipelineFlowApproval');
         $this->db->where('RequestID',$id)->where('Kind','Signed')->delete('PipelineFlowFile');
         $this->db->where('RequestID',$id)->where('Kind','Supervision')->update('PipelineFlowFile',array('Reviewed'=>0,'ReviewedBy'=>null,'ReviewedAt'=>null));
+        unset($rules['SignedMethod'],$rules['SignedFileHash']);
         $rules['SupervisorState']='PENDING';
         $signers['BUNKER_SUPERVISOR']=$supervisor;
         $signers['BUNKER_CHAIN']=$chain;
@@ -1181,9 +1326,39 @@ class Pipeline_flow_model extends CI_Model
         },ARRAY_FILTER_USE_BOTH);
     }
 
-    public function approve($id,$slot,$hash,$input=array())
+    public function manual_signed($row)
     {
-        $this->operations->transaction(function () use ($id,$slot,$hash,$input) {
+        return (json_decode($row['Requirements'],true)['SignedMethod']??'')==='manual';
+    }
+
+    private function signed_valid($row,$file,$check)
+    {
+        if (!$this->manual_signed($row)) return ($check['status']??'')==='MATCH';
+        $rules=json_decode($row['Requirements'],true);
+        $approval=$this->approved_bunker($row);
+        if (!$approval || $file['UploadedBy']!==$approval['UserID']
+            || ($check['status']??'')!=='MANUAL' || ($check['document']??'')!==$approval['DocumentHash']
+            || ($rules['SignedFileHash']??'')!==$file['FileHash']
+            || !preg_match('/^[a-f0-9]{48}\.(pdf|jpg|png)$/D',$file['StoredName'])) return false;
+        $path=APPPATH.'storage/customer_flow/'.$file['StoredName'];
+        return is_file($path) && hash_equals($file['FileHash'],hash_file('sha256',$path));
+    }
+
+    public function approve($id,$slot,$hash,$input=array(),$upload=array())
+    {
+        $stored=null;
+        try {
+            $this->operations->transaction(function () use ($id,$slot,$hash,$input,$upload,&$stored) {
+                $this->approve_locked($id,$slot,$hash,$input,$upload,$stored);
+            });
+        } catch (Throwable $error) {
+            if ($stored) @unlink(APPPATH.'storage/customer_flow/'.$stored['StoredName']);
+            throw $error;
+        }
+    }
+
+    private function approve_locked($id,$slot,$hash,$input,$upload,&$stored)
+    {
             $row = $this->find($id);
             if (!$row || !$this->pipeline_access->allowed($slot==='BUNKER_SUPERVISOR'?'customer_supervision':'flow_approval') || !isset($this->pending($row)[$slot])) {
                 throw new RuntimeException('Approval ini tidak ditugaskan kepada Anda atau sudah diproses.');
@@ -1196,6 +1371,14 @@ class Pipeline_flow_model extends CI_Model
             $signers=json_decode($row['Signers'],true);
             $stage=(int)($signers['BUNKER_STAGE']??0);
             $next=$kind==='Letter'?($signers['BUNKER_CHAIN'][$stage+1]??null):null;
+            $method=$input['SignedMethod']??'digital';
+            if (!in_array($method,['digital','manual'],true) || ($method==='manual' && ($kind!=='Letter'||$next))) {
+                throw new RuntimeException('Surat manual hanya tersedia pada persetujuan akhir Supervisi.');
+            }
+            if ($method==='manual') {
+                if (($input['ConfirmManual']??'')!=='1') throw new RuntimeException('Konfirmasikan surat bertanda tangan yang diunggah.');
+                $stored=$this->store($upload);
+            }
             $recordSlot=$next?'BUNKER_STAGE_'.($stage+1):$slot;
             $this->db->insert('PipelineFlowApproval',array('RequestID'=>$id,'Slot'=>$recordSlot,'UserID'=>$this->actor(),'Approver'=>$name,
                 'DocumentNo'=>$kind==='Letter'?$row['RequestNo']:$doc['DocumentNo'],'ApprovedAt'=>(new DateTimeImmutable('now',new DateTimeZone('Asia/Jakarta')))->format(DATE_ATOM),
@@ -1210,6 +1393,14 @@ class Pipeline_flow_model extends CI_Model
                     $this->update($row,array('Signers'=>$this->json($signers),'Note'=>''),'SUP_NEXT');
                     return;
                 }
+                $rules['SignedMethod']=$method;
+                if ($stored) {
+                    $rules['SignedFileHash']=$stored['FileHash'];
+                    $file=$stored+['Kind'=>'Signed','RequestID'=>$id,'UploadedBy'=>$this->actor(),'Reviewed'=>0,
+                        'VerificationJson'=>$this->json(['status'=>'MANUAL','document'=>$hash])];
+                    if (!$this->db->insert('PipelineFlowFile',$file)) throw new RuntimeException('Surat manual gagal dilampirkan.');
+                    $this->operations->audit('customer_flow',$id,'ATT_MANUAL',['Event'=>'ATTACH_MANUAL','FileHash'=>$stored['FileHash'],'DocumentHash'=>$hash]);
+                }
                 $rules['SupervisorState']='APPROVED';
                 $this->update($row,array('Status'=>'SUBMITTED','Requirements'=>$this->json($rules),'Note'=>$note),'SUP_OK');
                 return;
@@ -1221,6 +1412,5 @@ class Pipeline_flow_model extends CI_Model
             } else {
                 $this->operations->audit('customer_flow',$id,'APPROVE',array('Slot'=>$slot,'DocumentHash'=>$hash));
             }
-        });
     }
 }

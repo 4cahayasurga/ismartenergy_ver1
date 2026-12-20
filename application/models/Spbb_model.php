@@ -548,6 +548,10 @@ class Spbb_model extends CI_Model
         $this->db->join('JbtVessel V', 'V.VesselID=O.VesselID', 'left');
         $this->db->join('JbtVesselQuota Q', 'Q.VesselQuotaID=O.VesselQuotaID', 'left');
         $this->db->join('JbtBusinessEntity B', 'B.BusinessEntityID=V.BusinessEntityID', 'left');
+        if (isset($where['O.CustomerID'])) {
+            $this->db->join('Login OwnerLogin','OwnerLogin.UserID=O.CustomerID AND OwnerLogin.BusinessEntityID=V.BusinessEntityID')
+                ->where('B.IsActive',1);
+        }
         foreach ($where as $field => $value) {
             if (is_array($value)) {
                 if (count($value)) {
@@ -561,6 +565,12 @@ class Spbb_model extends CI_Model
         }
         $this->db->order_by('O.OrderID', 'DESC');
         return $this->db->get()->result_array();
+    }
+
+    public function customer_order_by_id($order_id,$user_id)
+    {
+        $rows=$this->order_summary(['O.OrderID'=>(int)$order_id,'O.CustomerID'=>$user_id]);
+        return $rows[0]??null;
     }
 
     public function find_order($order_id)

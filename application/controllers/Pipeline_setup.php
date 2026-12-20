@@ -20,7 +20,20 @@ class Pipeline_setup extends CI_Controller {
   if(!isset($keys[$table]))throw new RuntimeException('Tabel tidak valid.');$cols=array_map(function($k){return '['.$k.']';},array_keys($data));$debug=$this->db->db_debug;$this->db->db_debug=false;
   try{$q=$this->db->query('INSERT INTO ['.$table.'] ('.implode(',',$cols).') OUTPUT INSERTED.['.$keys[$table].'] AS NewID VALUES ('.implode(',',array_fill(0,count($data),'?')).')',array_values($data),true);if(!$q)throw new RuntimeException('Gagal menyimpan. Periksa duplikasi data dan panjang kolom.');$r=$q->row_array();return (int)$r['NewID'];}finally{$this->db->db_debug=$debug;}
  }
- private function company($branch,$name,$address=''){$r=$this->db->where('SpbbID',$branch)->where('CompanyName',$name)->get('PipelineCompany')->row_array();if($r)return $r['CompanyID'];return $this->insert('PipelineCompany',array('SpbbID'=>$branch,'CompanyName'=>$name,'Address'=>$address,'CreatedBy'=>$this->session->userdata('MIS_LOGGED_ID')));}
+ private function company($branch,$name,$address=''){
+  $this->load->library('pipeline_entity');
+  $code=$this->pipeline_entity->resolve(['Buyer'=>$name]);
+  if ($code) {
+   $linked=$this->db->where('SpbbID',$branch)->where('BusinessEntityID',$code)->get('PipelineCompany')->result_array();
+   if(count($linked)===1)return $linked[0]['CompanyID'];
+  }
+  $r=$this->db->where('SpbbID',$branch)->where('CompanyName',$name)->get('PipelineCompany')->row_array();
+  if($r){
+   if($code && $r['BusinessEntityID'] && (int)$r['BusinessEntityID']!==$code)throw new RuntimeException('Kode perusahaan cabang berbeda.');
+   if($code && !$r['BusinessEntityID'])$this->db->where('CompanyID',$r['CompanyID'])->update('PipelineCompany',['BusinessEntityID'=>$code]);
+   return $r['CompanyID'];
+  }
+  return $this->insert('PipelineCompany',array('BusinessEntityID'=>$code?:null,'SpbbID'=>$branch,'CompanyName'=>$name,'Address'=>$address,'CreatedBy'=>$this->session->userdata('MIS_LOGGED_ID')));}
  private function vessel($company,$name,$fields=array()){if(empty($fields['VesselCode']))$fields['VesselCode']=$this->pipeline_bunker_number->known_vessel($name);$fields['VesselCode']=$this->pipeline_bunker_number->code($fields['VesselCode'],20,true);$r=$this->db->where('CompanyID',$company)->where('VesselName',$name)->get('PipelineVessel')->row_array();if($r){if(empty($r['VesselCode'])&&$fields['VesselCode']!=='')$this->db->where('VesselID',$r['VesselID'])->update('PipelineVessel',array('VesselCode'=>$fields['VesselCode']));return $r['VesselID'];}return $this->insert('PipelineVessel',array('CompanyID'=>$company,'VesselName'=>$name)+$fields);}
  public function master(){
   $this->pipeline_access->require_menu('master');$error='';$notice='';

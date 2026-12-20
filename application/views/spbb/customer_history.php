@@ -6,7 +6,8 @@
     <section class="content">
         <?php if ($this->pipeline_access->allowed('customer_order')): ?>
             <h2>Pengisian BBM Pipanisasi</h2>
-            <?php $this->load->view('pipeline/flow_rows',array('rows'=>$pipeline_history)); ?>
+            <?php if ($pipeline_history) $this->load->view('pipeline/order_progress',['rows'=>$pipeline_history]);
+            $this->load->view('pipeline/flow_rows',array('rows'=>$pipeline_history)); ?>
         <?php endif; ?>
         <?php if ($this->session->flashdata('Berhasil')) : ?>
             <div class="alert alert-success"><?= $this->session->flashdata('Berhasil') ?></div>

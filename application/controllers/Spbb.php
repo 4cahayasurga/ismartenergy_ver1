@@ -361,7 +361,7 @@ class Spbb extends CI_Controller
     public function upload_payment($order_id)
     {
         $this->customer_only();
-        $order = $this->Spbb_model->find_order((int) $order_id);
+        $order = $this->Spbb_model->customer_order_by_id($order_id,$this->user_id);
         if (!$order || $order['CustomerID'] !== $this->user_id ||
             !in_array($order['OrderStatus'], array('MENUNGGU_BUKTI_BAYAR', 'BUKTI_TIDAK_SESUAI'), true)) {
             $this->session->set_flashdata('Gagal', 'Pesanan tidak ditemukan atau tidak dapat menerima bukti bayar');

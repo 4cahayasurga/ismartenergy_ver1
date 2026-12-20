@@ -7,6 +7,7 @@ class Api_spbb extends CI_Controller
     {
         parent::__construct();
         $this->load->model(array('Users', 'Spbb_model'));
+        $this->load->library('Pipeline_identity');
     }
 
     public function login()
@@ -20,6 +21,8 @@ class Api_spbb extends CI_Controller
             return $this->json(array('success' => false, 'message' => 'Username atau password tidak sesuai'), 401);
         }
 
+        $account=$this->pipeline_identity->account($user->UserID);
+        if (!$account) return $this->json(['success'=>false,'message'=>'Akses akun atau perusahaan tidak aktif.'],403);
         $token = $this->Spbb_model->create_token($user->UserID);
         $role = $this->Spbb_model->get_role($user->UserID);
         return $this->json(array(
@@ -29,6 +32,8 @@ class Api_spbb extends CI_Controller
                 'UserID' => $user->UserID,
                 'UserName' => $user->UserName,
                 'Role' => $role['role'],
+                'BusinessEntityID' => $account['BusinessEntityID'],
+                'CompanyName' => $account['CompanyName'],
                 'SpbbID' => $role['spbb_id'],
                 'SpbbIDs' => $role['spbb_ids'],
             ),
@@ -121,7 +126,7 @@ class Api_spbb extends CI_Controller
         if ($user['UserRole'] !== 'CUSTOMER') {
             return $this->json(array('success' => false, 'message' => 'Hanya customer yang dapat upload bukti bayar'), 403);
         }
-        $order = $this->Spbb_model->find_order((int) $order_id);
+        $order = $this->Spbb_model->customer_order_by_id($order_id,$user['UserID']);
         if (!$order || $order['CustomerID'] !== $user['UserID'] ||
             !in_array($order['OrderStatus'], array('MENUNGGU_BUKTI_BAYAR', 'BUKTI_TIDAK_SESUAI'), true)) {
             return $this->json(array('success' => false, 'message' => 'Pesanan tidak ditemukan atau tidak dapat menerima bukti bayar'), 404);
@@ -194,7 +199,7 @@ class Api_spbb extends CI_Controller
         $header = $this->input->get_request_header('Authorization', true);
         $token = trim(str_replace('Bearer', '', $header));
         $user = $token ? $this->Spbb_model->token_user($token) : null;
-        if (!$user) {
+        if (!$user || !$this->pipeline_identity->account($user['UserID'])) {
             $this->json(array('success' => false, 'message' => 'Token tidak valid'), 401);
             return false;
         }
