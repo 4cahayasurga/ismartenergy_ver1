@@ -278,7 +278,12 @@ class Auth extends CI_Controller
 			}
 		} else {
 
-			$this->load->view('auth');
+			$apk=null;
+            try {
+                $this->load->library('Android_release');
+                $apk=$this->android_release->current();
+            } catch(Throwable $e) { log_message('error','Metadata rilis Android tidak tersedia.'); }
+            $this->load->view('auth',['android_download'=>$apk]);
 		}
 	}
 
