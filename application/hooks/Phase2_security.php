@@ -11,7 +11,7 @@ class Phase2_security
         $method=strtolower($router->fetch_method());
         $allowed=array('auth','register','pipanisasi','pipeline_billing','pipeline_customer_vessels',
             'pipeline_customers','pipeline_customer_team','pipeline_legal','pipeline_documents','pipeline_flow','pipeline_operator_company',
-            'pipeline_partner','pipeline_reset','pipeline_setup','pipeline_spp','pipeline_users','pipeline_verify',
+            'mobile_app','pipeline_partner','pipeline_reset','pipeline_setup','pipeline_spp','pipeline_users','pipeline_verify',
             'notification_center','superadmin_registration','spbb','spbb_operator','spbb_user_access',
             'spbb_material','spbb_pertamina','spbb_receipt','api_spbb','user_profile');
         if (!in_array($controller,$allowed,true)) show_404();
@@ -35,7 +35,7 @@ class Phase2_security
         $controller=strtolower($ci->router->fetch_class());
         $method=strtolower($ci->router->fetch_method());
         $ci->output->set_header('Cache-Control: no-store, private');
-        if (in_array($controller,array('register','pipeline_verify','api_spbb'),true)
+        if (($controller==='mobile_app' && $method==='download') || in_array($controller,array('register','pipeline_verify','api_spbb'),true)
             || ($controller==='auth' && $method==='index') || ($controller==='pipeline_customer_team' && $method==='activate')) return;
         $ci->load->library('Pipeline_identity');
         if (!$ci->pipeline_identity->valid()) {

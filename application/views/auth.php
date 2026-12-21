@@ -12,5 +12,10 @@
 <input type="hidden" name="corp" value="<?= html_escape($this->config->item('Company')) ?>">
 <div class="form-group"><label for="username">User ID</label><input id="username" name="username" class="form-control" autocomplete="username" required placeholder="Masukkan User ID Anda" autocapitalize="none" spellcheck="false"></div>
 <div class="form-group"><label for="password">Password</label><div class="v11-login-password"><input type="password" id="password" name="password" class="form-control" autocomplete="current-password" required placeholder="Masukkan password"><button type="button" id="password-toggle" aria-controls="password" aria-pressed="false">Lihat</button></div></div>
-<button type="submit" name="login" class="v11-login-submit">Masuk ke ruang kerja &nbsp; →</button></form><p class="v11-login-help">Gunakan akun yang telah disetujui. Hubungi administrator jika akses Anda belum tersedia.</p></div></section></main>
+<button type="submit" name="login" class="v11-login-submit">Masuk ke ruang kerja &nbsp; →</button></form>
+<?php $this->load->library('Android_release'); $apk=$this->android_release->current(); if($apk): ?>
+<a href="<?= site_url('Mobile_app/download') ?>" style="display:flex;gap:12px;align-items:center;padding:12px;margin-top:18px;border:1px solid #b3d9dd;border-radius:14px;background:#effafa;color:#06495c;text-decoration:none">
+<img width="42" height="42" style="border-radius:11px" src="<?= base_url('assets/images/ismart-android.png') ?>" alt="">
+<span style="flex:1"><strong style="font-size:14px">Unduh / Perbarui Android</strong><br><small>v<?= html_escape($apk['version']) ?> · <?= number_format($apk['bytes']/1048576,1,',','.') ?> MB · ARM64</small></span><span style="font-size:24px">↓</span></a>
+<?php endif; ?><p class="v11-login-help">Gunakan akun yang telah disetujui. Hubungi administrator jika akses Anda belum tersedia.</p></div></section></main>
 <script>document.getElementById('password-toggle').addEventListener('click',function(){var field=document.getElementById('password'),show=field.type==='password';field.type=show?'text':'password';this.textContent=show?'Sembunyikan':'Lihat';this.setAttribute('aria-pressed',show?'true':'false');});</script></body></html>
