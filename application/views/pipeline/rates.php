@@ -2,7 +2,11 @@
 // Tampilan IDR memakai pemisah Indonesia dan membuang nol pecahan tanpa mengubah nilai tarif.
 $formatRate=function($amount,$unit){$number=rtrim(rtrim(number_format((float)$amount,4,',','.'),'0'),',');return $unit==='%'?$number.' %':'Rp '.$number;};
 ?>
-<div class="content-wrapper"><section class="content-header"><h1>Basic Harga & Riwayat Perubahan</h1></section><section class="content"><?php $this->load->view('pipeline/billing_notice'); ?>
+<div class="content-wrapper"><section class="content-header"><h1>Basic Harga & Riwayat Perubahan</h1></section><section class="content"><?php if(get_instance()->pipeline_access->allowed('reset_transactions')): ?>
+<div class="box box-default"><div class="box-body">
+<?php foreach(['Rate'] as $resetType): ?>
+<a class="btn btn-default" style="color:#a32a20" href="<?= site_url('Pipeline_reset/index/'.$resetType) ?>"><i class="fa fa-trash"></i> Reset <?= ['Company'=>'perusahaan','Vessel'=>'kapal','Area'=>'area','Rate'=>'tarif layanan','PassTariff'=>'tarif pass'][$resetType] ?> yang belum dipakai</a>
+<?php endforeach; ?></div></div><?php endif; ?><?php $this->load->view('pipeline/billing_notice'); ?>
 <div class="box box-primary"><div class="box-body"><form method="get"><label>Cabang</label><select name="branch" class="form-control" onchange="this.form.submit()"><?php foreach($branches as $item): ?><option value="<?= (int)$item['SpbbID'] ?>" <?= (int)$item['SpbbID']===$branch?'selected':'' ?>><?= html_escape($item['SpbbName']) ?></option><?php endforeach; ?></select><noscript><button>Tampilkan</button></noscript></form></div></div>
 <div class="row"><div class="col-md-5"><div class="box box-success"><div class="box-header"><h3 class="box-title">Tambah Harga Berlaku</h3></div><div class="box-body"><form method="post"><?php $this->load->view('pipeline/billing_token'); ?><input type="hidden" name="SpbbID" value="<?= (int)$branch ?>">
 <div class="form-group"><label>Jenis harga</label><select name="ServiceCode" class="form-control" required><option value="INITIAL">Isi 9 tarif awal sesuai daftar</option><?php foreach($services as $code=>$service): ?><option value="<?= $code ?>"><?= html_escape($service[0].' / '.$service[1]) ?></option><?php endforeach; ?></select></div>

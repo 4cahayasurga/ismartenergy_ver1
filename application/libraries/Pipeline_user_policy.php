@@ -3,7 +3,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
 class Pipeline_user_policy {
  public function roles(){return array('SUPERADMIN'=>'Administrator','PEMILIK_SPBB'=>'Pengelola Area','OPERATOR'=>'Operator','CUSTOMER'=>'Customer','TRANSPORTIR'=>'Transportir','ASDP'=>'ASDP','IFPRO'=>'IFPRO');}
  public function admin($id,$role){return strtolower((string)$id)==='admin'||$role==='SUPERADMIN';}
- public function reserved(){return array('areas','users','access_management','customer_accounts','registration_approval','flow_settings','transport_assign');}
+ public function reserved(){return array('reset_transactions','areas','users','access_management','customer_accounts','registration_approval','flow_settings','transport_assign');}
  public function profile($input,$creating=false){
   $out=array();foreach(array('UserID'=>30,'UserName'=>30,'Email'=>100,'UserRole'=>30,'Active'=>1) as $key=>$limit){$v=isset($input[$key])?$input[$key]:'';if(!is_string($v)||mb_strlen($v)>$limit)throw new InvalidArgumentException($key.' tidak valid.');$out[$key]=trim($v);}
   if(!preg_match('/^[A-Za-z0-9_.-]{1,30}$/D',$out['UserID']))throw new InvalidArgumentException('User ID wajib 1-30 huruf, angka, titik, strip atau underscore.');
