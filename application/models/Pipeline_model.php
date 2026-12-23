@@ -96,6 +96,28 @@ class Pipeline_model extends CI_Model
             $quota=$key.'/'.$order['VesselQuotaID'];
             if(!isset($quotas[$quota])) { $quotas[$quota]=true; $rows[$key]['Allocated']+=(float)$order['AllocatedQuota']; $rows[$key]['Booked']+=(float)$order['BookedQuota']; $rows[$key]['Used']+=(float)$order['UsedQuota']; }
         }
+        // Pesanan baru tanpa SpbbOrder. Realisasi tetap berasal dari jurnal stok.
+        $role=$this->pipeline_role;
+        $admin=$role['role']==='SUPERADMIN'||strtolower((string)$this->pipeline_user)==='admin';
+        if (!$this->db->table_exists('PipelineFlowRequest')) return $rows;
+        if (!$admin && $role['role']!=='CUSTOMER' && empty($role['spbb_ids'])) return $rows;
+        $this->db->select('R.RequestID,R.Status,R.Letter,R.Requirements')
+            ->from('PipelineFlowRequest R')
+            ->join('PipelineDelivery D','D.DeliveryID=R.DeliveryID','left')
+            ->where('D.OrderID IS NULL',null,false)
+            ->where_in('R.Status',array('WAIT_TRANSPORT','TRANSPORT_CONFIRMED','FILLING','FILLED','BA_APPROVAL','BASTB_APPROVAL','COMPLETED'))
+            ->where('R.RequestDate >=',$start)->where('R.RequestDate <=',$end);
+        if ($branch) $this->db->where('R.SpbbID',(int)$branch);
+        if ($role['role']==='CUSTOMER') $this->db->where('R.CreatedBy',$this->pipeline_user);
+        elseif (!$admin) $this->db->where_in('R.SpbbID',$role['spbb_ids']);
+        foreach ($this->db->get()->result_array() as $request) {
+            if ((json_decode($request['Requirements'],true)['SupervisorState']??'')==='CANCELLED') continue;
+            $letter=json_decode($request['Letter'],true);
+            if (empty($letter['PlannedLiters'])) continue;
+            $qty=(float)$letter['PlannedLiters'];
+            $rows['flow/'.$request['RequestID']]=array('VesselName'=>$letter['VesselName'],'CompanyName'=>$letter['CompanyName'],
+                'Purchased'=>$qty,'Booked'=>$request['Status']==='COMPLETED'?0:$qty,'Allocated'=>0,'Used'=>0,'Realized'=>0);
+        }
         return $rows;
     }
     public function movements($start,$end)

@@ -201,7 +201,17 @@ class Pipeline_billing extends CI_Controller
         foreach(array('Signatory'=>150,'SignatoryTitle'=>200) as $key=>$max) $data[$key]=$this->text($key,$max,false);
         $data['Subject']='Tagihan Penggunaan Fasilitas BBM';
         foreach (array('CustomerAddress'=>1000,'Notes'=>1000) as $key=>$max) $data[$key]=$this->text($key,$max,false);
-        foreach (array('InvoiceDate','PeriodStart','PeriodEnd') as $key) $data[$key]=$this->date_field($key);
+        $data['InvoiceDate']=$this->date_field('InvoiceDate');
+        if ($this->input->post('PeriodMode')==='monthly') {
+            $month=$this->input->post('BillingMonth');
+            if (!is_string($month) || !preg_match('/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/D',$month) || $month>date('Y-m')) {
+                throw new RuntimeException('Pilih bulan tagihan sampai bulan berjalan.');
+            }
+            $data['PeriodStart']=$month.'-01';
+            $data['PeriodEnd']=min(date('Y-m-d'),(new DateTimeImmutable($data['PeriodStart']))->format('Y-m-t'));
+        } else {
+            foreach (array('PeriodStart','PeriodEnd') as $key) $data[$key]=$this->date_field($key);
+        }
         $data['DueDate']=$this->input->post('DueDate')?$this->date_field('DueDate'):date('Y-m-d',strtotime($data['InvoiceDate'].' +7 days'));
         if ($data['PeriodStart']>$data['PeriodEnd'] || $data['InvoiceDate']<$data['PeriodEnd'] || $data['DueDate']<$data['InvoiceDate']) throw new RuntimeException('Periode harus berurutan, tanggal invoice tidak sebelum akhir periode, dan jatuh tempo tidak sebelum invoice.');
         if ($data['ConversionMode']!=='LITER_1000') throw new RuntimeException('Dasar tagihan adalah 1 TON = 1.000 liter.');

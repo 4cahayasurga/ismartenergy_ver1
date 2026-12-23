@@ -1,8 +1,17 @@
 <div class="content-wrapper"><section class="content-header"><h1>Create Invoice / Nota Tagihan</h1></section><section class="content">
-<?php $fromSpp=isset($form['CompanyDeliveryID'])&&strpos((string)$form['CompanyDeliveryID'],'SPP:')===0; $this->load->view('pipeline/billing_notice'); $selectedBranch=!empty($form['SpbbID'])?(int)$form['SpbbID']:($branches?(int)$branches[0]['SpbbID']:0); ?>
+<?php $fromSpp=empty($form['CompanyDeliveryID']) ? (($form['BillingSource']??'SPP')==='SPP') : strpos((string)$form['CompanyDeliveryID'],'SPP:')===0; $this->load->view('pipeline/billing_notice'); $selectedBranch=!empty($form['SpbbID'])?(int)$form['SpbbID']:($branches?(int)$branches[0]['SpbbID']:0); ?>
 <div class="box box-primary"><div class="box-body"><form method="post"><?php $this->load->view('pipeline/billing_token'); ?><input type="hidden" name="ConversionMode" value="LITER_1000">
-<div class="row"><div class="col-sm-12 form-group"><label>Sumber data tagihan</label><select class="form-control" id="invoice-source" name="BillingSource"><option value="DO" <?= !$fromSpp?'selected':'' ?>>Delivery Order (DO)</option><option value="SPP" <?= $fromSpp?'selected':'' ?>>Surat Pengantar Pengiriman (SPP)</option></select><small>Pilih DO atau SPP yang sudah diperiksa. Satu sumber pengisian hanya dapat ditagihkan satu kali.</small></div><div class="col-sm-6 form-group"><label>Cabang</label><select id="invoice-branch" class="form-control" name="SpbbID" required><?php foreach($branches as $row): ?><option value="<?= (int)$row['SpbbID'] ?>" <?= $selectedBranch===(int)$row['SpbbID']?'selected':'' ?>><?= html_escape($row['SpbbName']) ?></option><?php endforeach; ?></select></div>
+<div class="row"><div class="col-sm-12 form-group"><label>Sumber data tagihan</label><select class="form-control" id="invoice-source" name="BillingSource"><option value="DO" <?= !$fromSpp?'selected':'' ?>>Delivery Order (DO)</option><option value="SPP" <?= $fromSpp?'selected':'' ?>>Surat Pengantar Pengiriman (SPP)</option></select><small>Gunakan SPP yang sudah diperiksa atau pilih DO bila tersedia. Satu sumber pengisian hanya dapat ditagihkan satu kali.</small></div><div class="col-sm-6 form-group"><label>Cabang</label><select id="invoice-branch" class="form-control" name="SpbbID" required><?php foreach($branches as $row): ?><option value="<?= (int)$row['SpbbID'] ?>" <?= $selectedBranch===(int)$row['SpbbID']?'selected':'' ?>><?= html_escape($row['SpbbName']) ?></option><?php endforeach; ?></select></div>
 <div class="col-sm-6 form-group"><label>Nama perusahaan yang ditagih</label><select id="invoice-company" class="form-control" name="CompanyDeliveryID" required><option value="">Pilih perusahaan dari Surat Pengantar Pengiriman belum ditagihkan</option><?php foreach($companies as $row): $source=$row['Source']??'DO'; $selection=$row['SelectionID']??(string)$row['DeliveryID']; ?><option data-source="<?= $source ?>" data-branch="<?= (int)$row['SpbbID'] ?>" value="<?= html_escape($selection) ?>" <?= isset($form['CompanyDeliveryID']) && (string)$form['CompanyDeliveryID']===(string)$selection?'selected':'' ?>><?= html_escape($row['CompanyName'].' - '.$row['DOCount'].' '.$source.' belum ditagihkan'.($row['Outstanding']>0?' | Outstanding Rp '.number_format($row['Outstanding'],0,',','.') : '')) ?></option><?php endforeach; ?></select></div>
+<?php $today=date('Y-m-d'); $month=substr($form['PeriodStart']??$today,0,7);
+$monthly=($form['PeriodMode']??'monthly')==='monthly'; ?>
+<div class="col-sm-6 form-group"><label for="period-mode">Periode tagihan</label>
+<select class="form-control" id="period-mode" name="PeriodMode">
+<option value="monthly" <?= $monthly?'selected':'' ?>>Akumulasi bulanan</option>
+<option value="custom" <?= !$monthly?'selected':'' ?>>Rentang tanggal bebas</option></select></div>
+<div class="col-sm-6 form-group"><label for="billing-month">Bulan tagihan</label>
+<input class="form-control" id="billing-month" name="BillingMonth" type="month" max="<?= substr($today,0,7) ?>" value="<?= html_escape($month) ?>">
+<small>Bulan berjalan sampai hari ini. Bulan sebelumnya sampai akhir bulan.</small></div>
 <?php foreach(array('InvoiceNumber'=>array('Nomor nota tagihan','text',100),'InvoiceDate'=>array('Tanggal invoice','date',10),'PeriodStart'=>array('Periode dokumen mulai','date',10),'PeriodEnd'=>array('Periode dokumen sampai','date',10)) as $key=>$field): ?><div class="col-sm-6 form-group"><label><?= $field[0] ?></label><input type="<?= $field[1] ?>" name="<?= $key ?>" class="form-control" maxlength="<?= $field[2] ?>" required value="<?= html_escape(isset($form[$key])?$form[$key]:'') ?>"></div><?php endforeach; ?></div>
 <p>Cabang menjadi penerbit tagihan. Volume dan jasa BBM dihitung dari DO atau SPP perusahaan terpilih yang belum masuk invoice. SPP tidak wajib memiliki DO terpisah. Sisa invoice sebelumnya tetap tercatat pada Kartu Piutang.</p>
 <details><summary class="btn btn-default">Pemakaian Jasa Lainnya (opsional)</summary><div class="row" style="margin-top:15px"><?php foreach($services as $code=>$service): if(in_array($code,array('FUEL_ADMIN','VAT')))continue; ?><div class="col-sm-4 form-group"><label><?= html_escape($service[0].' ('.$service[1].')') ?></label><input type="number" min="0" step="0.001" max="1000000" name="quantities[<?= $code ?>]" class="form-control" value="<?= html_escape(isset($form['quantities'][$code])?$form['quantities'][$code]:0) ?>"></div><?php endforeach; ?></div></details>
@@ -14,3 +23,24 @@
 <?php if($quote): ?><hr><h3>Preview Tagihan</h3><p><?= count($quote['deliveries']) ?> DO / <?= count($quote['spp_links']??array()) ?> SPP &middot; <?= number_format($quote['TotalLiters'],3,',','.') ?> L = <?= number_format($quote['TotalTons'],6,',','.') ?> TON</p><?php $this->load->view('pipeline/invoice_lines',array('lines'=>$quote['lines'],'invoice'=>$quote)); ?><p>Setelah diterbitkan, nilai tagihan dan sumber Surat Pengantar Pengiriman dikunci.</p><?php endif; ?>
 </form></div></div></section></div>
 <script>(function(){var branch=document.getElementById('invoice-branch'),company=document.getElementById('invoice-company'),source=document.getElementById('invoice-source');function filter(){Array.prototype.forEach.call(company.options,function(o){if(!o.value)return;var show=o.getAttribute('data-branch')===branch.value&&o.getAttribute('data-source')===source.value;o.hidden=!show;o.disabled=!show;if(!show&&o.selected)company.value='';});company.dispatchEvent(new Event('change',{bubbles:true}));}branch.addEventListener('change',filter);source.addEventListener('change',filter);filter();})();</script>
+
+<script>
+(function(){
+ const mode=document.getElementById('period-mode'), month=document.getElementById('billing-month');
+ const fields=mode.form.elements, today='<?= $today ?>';
+ function sync(){
+  const monthly=mode.value==='monthly';
+  month.disabled=!monthly;
+  month.required=monthly;
+  fields.PeriodStart.readOnly=fields.PeriodEnd.readOnly=monthly;
+  if(!monthly || !/^\d{4}-\d{2}$/.test(month.value))return;
+  const [year,m]=month.value.split('-').map(Number);
+  fields.PeriodStart.value=month.value+'-01';
+  fields.PeriodEnd.value=month.value===today.slice(0,7)?today:month.value+'-'+new Date(year,m,0).getDate();
+ }
+ mode.addEventListener('change',sync);
+ if(window.jQuery)jQuery(mode).on('change',sync);
+ month.addEventListener('input',sync);
+ sync();
+})();
+</script>

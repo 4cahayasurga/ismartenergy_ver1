@@ -786,7 +786,8 @@ class Pipeline_flow_model extends CI_Model
             }
             if ($action==='verify_source' && $this->awaiting_source($row)) {
                 $this->ready_for_transport($row,true);
-                $kind=$input['SourceKind']??'';
+                $kind=$input['SourceKind']??'SPP';
+                if ($kind==='') $kind='SPP';
                 if (!in_array($kind,array('SPP','DO'),true) || ($input['ConfirmSource']??'')!=='1') {
                     throw new RuntimeException('Pilih jenis dokumen dan konfirmasi kecocokan dengan pesanan.');
                 }
